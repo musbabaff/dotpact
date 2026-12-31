@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/TypeScript-strict-3178c6.svg" alt="TypeScript Strict" />
 </p>
 
-**dotpact** is a zero-dependency `.env` and secret contract CLI + typed runtime validator that eliminates configuration drift across your codebase, `.env.example`, TypeScript `env.d.ts`, `docker-compose.yml`, and `.github/workflows/*.yml`.
+**dotpact** is a zero-dependency `.env` and secret contract CLI + typed runtime validator that eliminates configuration drift across your codebase, `.env.example`, TypeScript `env.d.ts`, `docker-compose.yml`, `.github/workflows/*.yml`, and native Terraform/OpenTofu input declarations.
 
 > **Try it live in your browser (paste `.env` → `env.d.ts` / `env.pact.json` / `.env.example`):** [musbabaff.github.io/dotpact](https://musbabaff.github.io/dotpact/)
 
@@ -29,8 +29,8 @@ Declare your environment variables **once** in `env.pact.json`, catch missing/un
 | Stage-aware requirements (`requiredIn: ["production"]`) | Yes | No | Manual |
 | Codebase drift scanner (`process.env`, `import.meta.env`, Python `os.environ`) | **Yes** | No | No |
 | Catches real secrets accidentally committed in `.env.example` | **Yes** | No | No |
-| Cross-checks `docker-compose.yml` & `.github/workflows/*.yml` | **Yes** | No | No |
-| Auto-generates `.env.example`, `env.d.ts`, and `ENV.md` | **Yes** | No | No |
+| Cross-checks Compose, GitHub Actions & Terraform inputs | **Yes** | No | No |
+| Auto-generates `.env.example`, `env.d.ts`, `ENV.md`, and optional `variables.tf` | **Yes** | No | No |
 | Zero runtime dependencies | **Yes** | Yes | No |
 
 ---
@@ -91,6 +91,46 @@ npx dotpact generate --example .env.example --types env.d.ts --docs ENV.md
 
 ---
 
+## Terraform / OpenTofu inputs
+
+Terraform and OpenTofu read module input variables from environment variables named `TF_VAR_<name>`.
+Use matching, case-sensitive keys in the contract. For example:
+
+```json
+{
+  "schemaVersion": 1,
+  "variables": {
+    "TF_VAR_region": { "type": "string", "default": "eu-west-1" },
+    "TF_VAR_replicas": { "type": "integer", "default": 2 },
+    "TF_VAR_api_token": { "type": "string", "required": true, "secret": true }
+  }
+}
+```
+
+From that module's directory, run:
+
+```bash
+npx dotpact generate --tf variables.tf
+npx dotpact drift
+```
+
+The regular `generate` outputs are unchanged. The optional `--tf` output includes
+only `TF_VAR_*` entries, strips the prefix without changing the case, and maps
+numeric/port types to `number`, booleans to `bool`, and other types (including
+JSON-encoded strings) to `string`. Secret declarations are marked `sensitive`
+and never embed a secret default or example. Optional inputs without a safe
+default get `null`; inputs required in any stage are required in Terraform,
+which has no matching stage concept. dotpact's additional validation constraints
+are not translated into HCL validation expressions.
+
+When there are native `.tf` files in the selected directory, `drift` compares
+their top-level variable declarations (including those with defaults) against
+the matching contract keys, reporting missing and stale entries. This is a
+name-only check for the selected module; it does not evaluate HCL, traverse
+child modules/cache directories, inspect `.tfvars` values, or validate
+provider configurations. Use `--dir path/to/module` to check another module and
+`--ignore-unused` to skip stale contract entries.
+
 ## Programmatic Runtime Loader
 
 ```ts
@@ -118,14 +158,14 @@ flowchart LR
     Gen --> DTS["env.d.ts (NodeJS.ProcessEnv + TypedEnv)"]
     Gen --> Docs["ENV.md (Docs Table)"]
     Contract --> Drift["dotpact drift (CI Gate)"]
-    Drift --> Code["src/ + docker-compose + GitHub Actions"]
+    Drift --> Code["src/ + docker-compose + GitHub Actions + Terraform inputs"]
 ```
 
 ---
 
 ## Contributing
 
-Help add Terraform/OpenTofu `.tf` generators, Kubernetes ConfigMap/Secret manifests, Helm values drift checks, and YAML contract support! See [CONTRIBUTING.md](./CONTRIBUTING.md) and [`good first issue`](https://github.com/musbabaff/dotpact/labels/good%20first%20issue).
+Help expand Terraform/OpenTofu support, add Kubernetes ConfigMap/Secret manifests, Helm values drift checks, and YAML contract support! See [CONTRIBUTING.md](./CONTRIBUTING.md) and [`good first issue`](https://github.com/musbabaff/dotpact/labels/good%20first%20issue).
 
 ## License
 
