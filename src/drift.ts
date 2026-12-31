@@ -2,9 +2,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 import { loadDotEnvFile } from "./dotenv.js";
 import type { DriftIssue, DriftReport, EnvContract } from "./types.js";
+import { scanTerraformInputs, terraformVariableName } from "./terraform.js";
 
 const SCAN_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go"]);
-const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "dist-test", "build", ".next", "coverage", "__pycache__"]);
+const IGNORED_DIRS = new Set(["node_modules", ".git", ".terraform", "dist", "dist-test", "build", ".next", "coverage", "__pycache__"]);
 const BUILTIN_ENV_IGNORE = new Set(["NODE_ENV", "PATH", "HOME", "USER", "PWD", "CI", "TZ", "LANG", "TERM", "NO_COLOR"]);
 
 const CODE_ENV_PATTERNS: readonly RegExp[] = [
@@ -74,6 +75,7 @@ export function detectDrift(
   const declared = new Set(Object.keys(contract.variables));
   const codeReferences = scanCodeEnvReferences(projectDir);
   const issues: DriftIssue[] = [];
+  const terraform = scanTerraformInputs(projectDir);
 
   // 1. Codebase vs Contract
   for (const [varName, files] of Object.entries(codeReferences)) {
@@ -89,7 +91,8 @@ export function detectDrift(
   }
   if (options.checkUnused !== false && Object.keys(codeReferences).length > 0) {
     for (const varName of declared) {
-      if (!codeReferences[varName] && !BUILTIN_ENV_IGNORE.has(varName)) {
+      if (!codeReferences[varName] && !BUILTIN_ENV_IGNORE.has(varName) &&
+          !(terraform.files.length > 0 && terraformVariableName(varName))) {
         issues.push({
           target: "code",
           kind: "unused",
@@ -176,6 +179,31 @@ export function detectDrift(
           variable: varName,
           file: `.github/workflows/${entry}`,
           message: `Referenced in .github/workflows/${entry} but undeclared in env.pact.json`,
+        });
+      }
+    }
+  }
+
+  // 5. Terraform/OpenTofu module input declarations vs TF_VAR_<name>.
+  for (const [varName, file] of terraform.references) {
+    if (!declared.has(varName)) {
+      issues.push({
+        target: "terraform",
+        kind: "undeclared",
+        variable: varName,
+        file,
+        message: `Input variable in ${file} has no matching ${varName} in env.pact.json`,
+      });
+    }
+  }
+  if (options.checkUnused !== false && terraform.files.length > 0) {
+    for (const varName of declared) {
+      if (terraformVariableName(varName) && !terraform.references.has(varName)) {
+        issues.push({
+          target: "terraform",
+          kind: "unused",
+          variable: varName,
+          message: `Declared in env.pact.json but no matching variable block in this Terraform module`,
         });
       }
     }

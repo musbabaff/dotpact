@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { generateEnvExample, generateMarkdownDocs, generateTypeDeclarations } from "./codegen.js";
+import { generateEnvExample, generateMarkdownDocs, generateTerraformVariables, generateTypeDeclarations } from "./codegen.js";
 import { loadDotEnvFile } from "./dotenv.js";
 import { detectDrift } from "./drift.js";
 import { initContractFromProject } from "./init.js";
@@ -16,7 +16,7 @@ function printHelp(): void {
 Usage:
   dotpact init [--dir .] [--out env.pact.json] [--force]     Discover env vars and create env.pact.json
   dotpact check [options]                                    Validate .env + process.env against contract
-  dotpact drift [--dir .] [--contract env.pact.json] [--json] Check drift across code, .env.example, Docker & GitHub Actions
+  dotpact drift [--dir .] [--contract env.pact.json] [--json] Check drift across code, .env.example, Docker, Actions & Terraform
   dotpact generate [options]                                 Generate .env.example, env.d.ts, and ENV.md from contract
 
 Options:
@@ -26,6 +26,7 @@ Options:
   --example <file>     Output path for generated .env.example
   --types <file>       Output path for generated TypeScript declarations
   --docs <file>        Output path for generated Markdown docs
+  --tf <file>          Output path for generated Terraform input declarations
   --json               Output machine-readable JSON
   -h, --help           Show help
   -v, --version        Show version
@@ -160,6 +161,9 @@ function main(): void {
     const exampleOut = strFlag(flags, "example") ?? ".env.example";
     const typesOut = strFlag(flags, "types") ?? "env.d.ts";
     const docsOut = strFlag(flags, "docs");
+    const tfOut = strFlag(flags, "tf");
+    if (flags.tf === true) throw new Error("--tf requires an output file path.");
+    const tfContent = tfOut !== undefined ? generateTerraformVariables(contract) : undefined;
 
     writeFileSync(exampleOut, generateEnvExample(contract), "utf8");
     writeFileSync(typesOut, generateTypeDeclarations(contract), "utf8");
@@ -167,6 +171,10 @@ function main(): void {
     if (docsOut) {
       writeFileSync(docsOut, generateMarkdownDocs(contract), "utf8");
       generated.push(docsOut);
+    }
+    if (tfOut !== undefined && tfContent !== undefined) {
+      writeFileSync(tfOut, tfContent, "utf8");
+      generated.push(tfOut);
     }
     console.log(`Generated: ${generated.join(", ")}`);
     return;
